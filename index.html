@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>千禧年乱斗</title>
+  
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/donmccurdy/aframe-extras@v6.1.1/dist/aframe-extras.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    /* 基础重置与全屏自适应 */
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; -webkit-user-select: none; user-select: none; }
+    
+    /* UI 图层状态机样式 */
+    .ui-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      z-index: 1000; display: none; flex-direction: column;
+      justify-content: center; align-items: center; box-sizing: border-box;
+    }
+    .ui-layer.active { display: flex; }
+    .bg-dark { background: rgba(14, 18, 24, 0.96); }
+
+    /* 视觉元素 */
+    .title { color: #fff; font-size: 30px; font-weight: bold; margin-bottom: 35px; text-shadow: 0 4px 10px rgba(0,0,0,0.7); letter-spacing: 2px; text-align: center; }
+    .btn {
+      padding: 14px 45px; margin: 10px; font-size: 16px; font-weight: bold;
+      color: white; background: #00A1D6; border: none; border-radius: 25px;
+      cursor: pointer; box-shadow: 0 4px 15px rgba(0,161,214,0.4); transition: all 0.2s;
+    }
+    .btn:active { transform: scale(0.95); background: #007ba3; }
+    .btn-danger { background: #FB7299; box-shadow: 0 4px 15px rgba(251,114,153,0.4); }
+    .btn-danger:active { background: #d45d81; }
+    .btn-small { padding: 10px 12px; font-size: 12px; margin: 4px; border-radius: 12px; min-width: 80px; }
+    .btn-small:disabled { background: #555 !important; color: #888 !important; box-shadow: none !important; cursor: not-allowed; }
+    
+    /* 顶部 HUD 布局 */
+    .battle-hud { position: absolute; top: 0; width: 100%; display: flex; justify-content: space-between; padding: 15px; box-sizing: border-box; }
+    .player-card { background: rgba(10, 15, 20, 0.85); padding: 12px; border-radius: 12px; color: white; width: 44%; border: 1px solid rgba(255,255,255,0.1); transition: all 0.3s; }
+    .hp-bar-bg { width: 100%; height: 10px; background: #222; border-radius: 5px; margin-top: 6px; overflow: hidden; border: 1px solid #444; }
+    .hp-bar-fill { height: 100%; background: #7FFF00; width: 100%; transition: width 0.3s ease-out; }
+    .role-name { font-size: 14px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* 底部双面板自适应指令栏 */
+    .action-panel { position: absolute; bottom: 25px; width: 100%; display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+    .action-panel * { pointer-events: auto; }
+    .panel-title { color: white; font-size: 13px; margin-bottom: 12px; background: rgba(0,0,0,0.7); padding: 4px 14px; border-radius: 15px; text-align: center; border: 1px solid rgba(255,255,255,0.2); }
+    
+    .action-container { display: flex; justify-content: space-between; width: 95%; max-width: 680px; gap: 10px; }
+    .ctrl-column { display: flex; flex-direction: column; align-items: center; flex: 1; background: rgba(15, 22, 33, 0.75); border: 1px solid rgba(255,255,255,0.08); padding: 8px 4px; border-radius: 16px; }
+    .ctrl-label { font-size: 11px; font-weight: bold; margin-bottom: 6px; letter-spacing: 1px; }
+
+    /* 全局调试/通告控制台 */
+    #info-toast {
+      position: absolute; top: 110px; background: rgba(5,10,15,0.9); color: #00A1D6;
+      padding: 10px 20px; border-radius: 8px; font-size: 13px; display: none; width: 85%; left: 7.5%;
+      text-align: left; border-left: 4px solid #00A1D6; box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+      font-family: monospace; white-space: pre-wrap; word-break: break-all;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="instructions-layer" class="ui-layer" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2000; display: none; flex-direction: column; background: rgba(20, 24, 35, 0.95); color: white; padding: 30px; box-sizing: border-box; overflow-y: auto; justify-content: flex-start; align-items: center;">
+    
+    <h2 style="text-align: center; color: #00A1D6; margin-top: 40px; font-size: 28px; letter-spacing: 2px;">📋 游戏玩法说明</h2>
+    
+    <div style="line-height: 1.8; font-size: 16px; max-width: 600px; width: 100%; margin: 20px auto; background: rgba(255,255,255,0.05); padding: 25px; border-radius: 15px; border: 1px solid rgba(0,161,214,0.3); box-shadow: 0 8px 32px rgba(0,0,0,0.3);">
+      <p style="margin-top: 0; color: #fff; font-weight: bold; font-size: 18px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px;">🎮 基础操作流程：</p>
+      <ol style="padding-left: 20px; color: #ccd6f6;">
+        <li>将手机摄像头对准准备好的<b>识别卡牌</b>，扫描成功后对应的千年学生模型将立即登场。</li>
+        <li>当场上成功识别并生成对战双方后，对战控制面板会自动解锁。</li>
+        <li>点击下方的技能按钮，即可挑选你的本轮招式。</li>
+      </ol>
+
+      <p style="color: #fff; font-weight: bold; font-size: 18px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px; margin-top: 25px;">⚔️ 克制与伤害规则：</p>
+      <ul style="padding-left: 20px; color: #ccd6f6; list-style-type: square;">
+        <li>招式之间存在绝对克制，自行探索。</li>
+        <li>判定成功的一方将对敌方造成 <span style="color: #52c41a; font-weight: bold;">25 点真实伤害</span>，并会触发技能动画。</li>
+        <li>若双方出招相同则平分秋色，不造成伤害。率先将对方血条扣空至 0 的玩家获得最终胜利！</li>
+      </ul>
+    </div>
+
+    <button onclick="backToMenuFromInstructions()" style="margin-top: 20px; padding: 12px 40px; font-size: 16px; background-color: #52c41a; color: white; border: none; border-radius: 25px; cursor: pointer; font-weight: bold; box-shadow: 0 4px 15px rgba(82,196,26,0.4); transition: transform 0.2s;">
+      返回主菜单
+    </button>
+  </div>
+
+  <div id="ui-main" class="ui-layer bg-dark active">
+    <div class="title">千禧年乱斗</div>
+    <button class="btn" onclick="switchUI('ui-mode')">开始游戏</button>
+    <button class="btn" onclick="showGameInstructions()">游戏说明</button>
+    <button class="btn btn-danger" onclick="alert('请直接关闭浏览器标签页以退出游戏。')">离开游戏</button>
+  </div>
+
+  <div id="ui-mode" class="ui-layer bg-dark">
+    <div class="title">选择游戏模式</div>
+    <button class="btn" onclick="enterGameMode('preview')">角色预览 (单卡测试)</button>
+    <button class="btn" onclick="enterGameMode('battle_single')">单人挑战 (VS AI)</button>
+    <button class="btn btn-danger" onclick="enterGameMode('battle_double')">双人同屏 (VS 真人)</button>
+    <button class="btn" onclick="switchUI('ui-main')" style="background: #444; margin-top: 25px; box-shadow: none;">返回</button>
+  </div>
+
+  <div id="ui-preview" class="ui-layer">
+    <div class="battle-hud" style="justify-content: center;">
+      <div class="player-card" style="text-align: center; width: 85%;">
+        <div id="preview-role-name" style="color:#00A1D6; font-weight:bold;">🔍 等待扫描任意卡牌...</div>
+        <div id="preview-status" style="font-size:12px; margin-top:4px; color:#aaa;">未锁定目标</div>
+      </div>
+    </div>
+    
+    <div class="action-panel">
+      <div id="preview-panel-title" class="panel-title">系统离线</div>
+      <div style="display: flex;">
+        <button id="prev-btn-1" class="btn btn-small" onclick="triggerPreviewAnim('rock')" disabled>技能1</button>
+        <button id="prev-btn-2" class="btn btn-small" onclick="triggerPreviewAnim('scissors')" disabled>技能2</button>
+        <button id="prev-btn-3" class="btn btn-small" onclick="triggerPreviewAnim('paper')" disabled>技能3</button>
+      </div>
+    </div>
+    <button class="btn btn-small" style="position: absolute; top: 90px; left: 15px; background: #444;" onclick="backToModeSelect()">返回</button>
+  </div>
+
+  <div id="ui-battle" class="ui-layer">
+    <div class="battle-hud">
+      <div id="hud-slot-a" class="player-card" style="opacity: 0.4;">
+        <div id="name-slot-a" class="role-name">🔴 席位A·待入场</div>
+        <div class="hp-bar-bg"><div id="hp-slot-a" class="hp-bar-fill"></div></div>
+      </div>
+      <div id="hud-slot-b" class="player-card" style="text-align: right; opacity: 0.4;">
+        <div id="name-slot-b" class="role-name">待入场·席位B 🔴</div>
+        <div class="hp-bar-bg"><div id="hp-slot-b" class="hp-bar-fill" style="background: #FB7299;"></div></div>
+      </div>
+    </div>
+    
+    <div id="info-toast">DEBUG CONSOLE</div>
+
+    <div class="action-panel">
+      <div id="battle-panel-title" class="panel-title">请在相机画幅内同时置入两张卡牌</div>
+      <div id="gesture-indicator" style="color: #52c41a; font-weight: bold; margin-bottom: 10px; font-size: 14px;">
+        🖐️ 手势雷达：等待输入...
+      </div>
+      <div class="action-container">
+        <div id="p1-ctrl-block" class="ctrl-column">
+          <div class="ctrl-label" style="color: #00A1D6;">P1 (左席玩家)</div>
+          <div style="display: flex;">
+            <button id="bat-p1-1" class="btn btn-small" onclick="selectBattleChoice('p1', 'rock')" disabled>技能1</button>
+            <button id="bat-p1-2" class="btn btn-small" onclick="selectBattleChoice('p1', 'scissors')" disabled>技能2</button>
+            <button id="bat-p1-3" class="btn btn-small" onclick="selectBattleChoice('p1', 'paper')" disabled>技能3</button>
+          </div>
+        </div>
+
+        <div id="p2-ctrl-block" class="ctrl-column">
+          <div class="ctrl-label" style="color: #FB7299;">P2 (右席玩家)</div>
+          <div style="display: flex;">
+            <button id="bat-p2-1" class="btn btn-small btn-danger" onclick="selectBattleChoice('p2', 'rock')" disabled>技能1</button>
+            <button id="bat-p2-2" class="btn btn-small btn-danger" onclick="selectBattleChoice('p2', 'scissors')" disabled>技能2</button>
+            <button id="bat-p2-3" class="btn btn-small btn-danger" onclick="selectBattleChoice('p2', 'paper')" disabled>技能3</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <button class="btn btn-small" style="position: absolute; top: 90px; left: 15px; background: #444;" onclick="backToModeSelect()">逃跑</button>
+  </div>
+
+  <a-scene mindar-image="imageTargetSrc: ./targets111.mind; maxTrack: 2; autoStart: true; filterMinCF:0.0005; filterBeta:0.005;" 
+           color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights" 
+           vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+    
+    <a-assets>
+      <a-asset-item id="yuuka-asset" src="./HayaseYuuka.glb"></a-asset-item>
+      <a-asset-item id="koyuki-asset" src="./KurosakiKoyuki.glb"></a-asset-item>
+      <a-asset-item id="noa-asset" src="./UshiNoa.glb"></a-asset-item>
+      <a-asset-item id="midori-asset" src="./SaibaMidori.glb"></a-asset-item>
+      <a-asset-item id="momoi-asset" src="./SaibaMomoi.glb"></a-asset-item>
+      <a-asset-item id="aris-asset" src="./TendouAris.glb"></a-asset-item>
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="anchor-0" mindar-image-target="targetIndex: 0"><a-gltf-model id="model-0" src="#yuuka-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+    <a-entity id="anchor-1" mindar-image-target="targetIndex: 1"><a-gltf-model id="model-1" src="#koyuki-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+    <a-entity id="anchor-2" mindar-image-target="targetIndex: 2"><a-gltf-model id="model-2" src="#noa-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+    <a-entity id="anchor-3" mindar-image-target="targetIndex: 3"><a-gltf-model id="model-3" src="#midori-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+    <a-entity id="anchor-4" mindar-image-target="targetIndex: 4"><a-gltf-model id="model-4" src="#momoi-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+    <a-entity id="anchor-5" mindar-image-target="targetIndex: 5"><a-gltf-model id="model-5" src="#aris-asset" position="0 0 0" rotation="90 0 0" scale="1 1 1"></a-gltf-model></a-entity>
+  </a-scene>
+
+  <script>
+    // 1. 六名学生全数据配置表
+    const CHARACTER_DATABASE = {
+      0: { name: "早濑优香", skills: { rock: "I.F.F", scissors: "导出最优解", paper: "高速演算" } },
+      1: { name: "黑崎小雪", skills: { rock: "孤注一掷", scissors: "奇迹再现", paper: "混沌理论" } },
+      2: { name: "生盐诺亚", skills: { rock: "漏洞百出", scissors: "书记的余裕", paper: "书记的坚持" } },
+      3: { name: "才羽绿", skills: { rock: "艺术画笔", scissors: "狙击蓄力", paper: "得分挑战" } },
+      4: { name: "才羽桃井", skills: { rock: "热血一击", scissors: "扫射连打", paper: "创造性品味" } },
+      5: { name: "天童爱丽丝", skills: { rock: "超新星爆发", scissors: "光之剑", paper: "阿比舒" } }
+    };
+
+    // 底层物理动画名常量字典
+    const REAL_ANIMS = {
+      0: { // 0号：早濑优香
+        idle: 'CH0184_Cafe_Idle',
+        rock: 'CH0184_Normal_Attack_Ing', 
+        scissors: 'CH0184_Exs', 
+        paper: 'CH0184_Formation_Pickup' 
+      },
+      1: { // 1号：黑崎小雪
+        idle: 'CH0198_Cafe_Idle',
+        rock: 'CH0198_Normal_Attack_Ing', 
+        scissors: 'CH0198_Exs', 
+        paper: 'CH0198_Formation_Pickup' 
+      },
+      2: { // 2号：生盐诺亚
+        idle: 'CH0095_Cafe_Idle',
+        rock: 'CH0095_Normal_Attack_Ing', 
+        scissors: 'CH0095_Exs', 
+        paper: 'CH0095_Formation_Pickup' 
+      },
+      3: { // 3号：才羽绿
+        idle: 'Midori_Original_Cafe_Idle',
+        rock: 'Midori_Original_Normal_Attack_Ing', 
+        scissors: 'Midori_Original_Exs', 
+        paper: 'Midori_Original_Formation_Pickup' 
+      },
+      4: { // 4号：才羽桃井
+        idle: 'Momoi_Original_Cafe_Idle',
+        rock: 'Momoi_Original_Normal_Attack_Ing', 
+        scissors: 'Momoi_Original_Exs', 
+        paper: 'Momoi_Original_Formation_Pickup' 
+      },
+      5: { // 5号：天童爱丽丝
+        idle: 'CH0334_Cafe_Idle',
+        rock: 'CH0334_Normal_Attack_Ing', 
+        scissors: 'CH0334_Exs01', 
+        paper: 'CH0334_Formation_Pickup' 
+      }
+    };
+
+    // 核心状态机控制变量
+    let currentMode = ''; 
+    let visibleTargets = []; 
+    
+    let battleHPs = { slotA: 100, slotB: 100 }; 
+    let currentSlotMapping = { slotA: null, slotB: null };
+
+    // 双人博弈锁存器变量
+    let p1Choice = null;
+    let p2Choice = null;
+
+    // 切换面板
+    function switchUI(uiId) {
+      document.querySelectorAll('.ui-layer').forEach(layer => layer.classList.remove('active'));
+      document.getElementById(uiId).classList.add('active');
+    }
+
+    function backToModeSelect() {
+      currentMode = '';
+      logDebug("已退出当前模式，重置场景监听器。");
+      switchUI('ui-mode');
+    }
+
+    function enterGameMode(mode) {
+      currentMode = mode;
+      logDebug(`切换到模式: [${mode}]`);
+      if (mode === 'preview') {
+        switchUI('ui-preview');
+        refreshPreviewUI();
+      } else if (mode === 'battle_single' || mode === 'battle_double') {
+        switchUI('ui-battle');
+        resetBattleSystem();
+      }
+    }
+
+    // 调试控制台打印函数
+    function logDebug(msg) {
+      console.log(`[AR_GAME_LOG] ${msg}`);
+      const toast = document.getElementById('info-toast');
+      toast.style.display = 'block';
+      toast.innerText = `> ${msg}\n` + toast.innerText.split('\n').slice(0, 4).join('\n');
+    }
+
+    // A-Frame 底层骨骼驱动器（清洗机制）
+    function executeModelAnimation(targetIdx, animType) {
+      const modelEl = document.querySelector(`#model-${targetIdx}`);
+      if (!modelEl) {
+        logDebug(`[ERROR] 未找到 id 为 #model-${targetIdx} 的实体模型！`);
+        return;
+      }
+      
+      // 核心变动：二维查找，先找人，再找动作
+      const realClipName = REAL_ANIMS[targetIdx] ? REAL_ANIMS[targetIdx][animType] : null;
+      
+      if (!realClipName) {
+        logDebug(`[ERROR] 未配置 ${CHARACTER_DATABASE[targetIdx].name} 的【${animType}】底层动作名！`);
+        return;
+      }
+      
+      modelEl.removeAttribute('animation-mixer');
+      setTimeout(() => {
+        modelEl.setAttribute('animation-mixer', {
+          clip: realClipName,
+          loop: 'repeat',
+          clampWhenFinished: true,
+          timeScale: 1
+        });
+      }, 25);
+    }
+
+    // 1. 点击主菜单“游戏说明”时触发
+    function showGameInstructions() {
+      // 隐藏主菜单界面
+      const menuLayer = document.getElementById('menu-layer') || document.getElementById('main-menu');
+      if (menuLayer) {
+        menuLayer.style.display = 'none';
+      }
+      
+      // 展现实时渲染的说明界面
+      const instLayer = document.getElementById('instructions-layer');
+      if (instLayer) {
+        instLayer.style.display = 'flex'; // 保持原有的 flex 居中自适应布局
+      }
+    }
+
+    // 2. 点击说明界面里的“返回主菜单”时触发
+    function backToMenuFromInstructions() {
+      // 隐藏说明界面
+      const instLayer = document.getElementById('instructions-layer');
+      if (instLayer) {
+        instLayer.style.display = 'none';
+      }
+      
+      // 重新将主菜单唤醒显示
+      const menuLayer = document.getElementById('menu-layer') || document.getElementById('main-menu');
+      if (menuLayer) {
+        menuLayer.style.display = 'flex';
+      }
+    }
+
+    // ================= 实时卡牌空间监听 =================
+    document.addEventListener("DOMContentLoaded", () => {
+      logDebug("系统就绪，正在绑定 6 组卡牌底层图像空间变换追踪...");
+      
+      for (let i = 0; i <= 5; i++) {
+        const anchor = document.querySelector(`#anchor-${i}`);
+        if (!anchor) continue;
+
+        anchor.addEventListener("targetFound", () => {
+          if (!visibleTargets.includes(i)) {
+            visibleTargets.push(i);
+          }
+          logDebug(`[TargetFound] 扫描到 ${i} 号卡牌: ${CHARACTER_DATABASE[i].name}`);
+          executeModelAnimation(i, 'idle');
+          onFieldTargetsChanged();
+        });
+
+        anchor.addEventListener("targetLost", () => {
+          visibleTargets = visibleTargets.filter(idx => idx !== i);
+          logDebug(`[TargetLost] ${i} 号卡牌移出视野`);
+          onFieldTargetsChanged();
+        });
+      }
+    });
+
+    function onFieldTargetsChanged() {
+      if (currentMode === 'preview') {
+        refreshPreviewUI();
+      } else if (currentMode === 'battle_single' || currentMode === 'battle_double') {
+        refreshBattleSystemHUD();
+      }
+    }
+
+    // ================= 核心 A: 角色预览逻辑 =================
+    function refreshPreviewUI() {
+      const pName = document.getElementById('preview-role-name');
+      const pStatus = document.getElementById('preview-status');
+      const pTitle = document.getElementById('preview-panel-title');
+      const b1 = document.getElementById('prev-btn-1');
+      const b2 = document.getElementById('prev-btn-2');
+      const b3 = document.getElementById('prev-btn-3');
+
+      if (visibleTargets.length > 0) {
+        const activeIdx = visibleTargets[0];
+        const charData = CHARACTER_DATABASE[activeIdx];
+
+        pName.innerHTML = `🟢 已锁定：${charData.name} (卡牌 ${activeIdx})`;
+        pStatus.innerText = "模型渲染正常 | 骨骼就绪";
+        pTitle.innerText = `${charData.name} 的独立调试控制台`;
+        
+        b1.innerText = charData.skills.rock;     b1.disabled = false;
+        b2.innerText = charData.skills.scissors; b2.disabled = false;
+        b3.innerText = charData.skills.paper;    b3.disabled = false;
+      } else {
+        pName.innerHTML = "🔴 等待扫描任意卡牌...";
+        pStatus.innerText = "未锁定目标";
+        pTitle.innerText = "系统离线";
+        b1.disabled = true; b2.disabled = true; b3.disabled = true;
+      }
+    }
+
+    function triggerPreviewAnim(type) {
+      if (visibleTargets.length === 0) return;
+      executeModelAnimation(visibleTargets[0], type);
+    }
+
+    // ================= 核心 B: 战场控制与异步博弈中枢 =================
+    function resetBattleSystem() {
+      battleHPs.slotA = 100;
+      battleHPs.slotB = 100;
+      currentSlotMapping.slotA = null;
+      currentSlotMapping.slotB = null;
+      p1Choice = null;
+      p2Choice = null;
+      
+      document.getElementById('info-toast').innerText = "DEBUG CONSOLE";
+      logDebug(`对战数值初始化完毕 [${currentMode === 'battle_single' ? '单人VS AI' : '双人操控模式'}]，等待双卡亮出...`);
+      refreshBattleSystemHUD();
+    }
+
+    function refreshBattleSystemHUD() {
+      const hudA = document.getElementById('hud-slot-a');
+      const hudB = document.getElementById('hud-slot-b');
+      const nameA = document.getElementById('name-slot-a');
+      const nameB = document.getElementById('name-slot-b');
+      const panelTitle = document.getElementById('battle-panel-title');
+      const p2Block = document.getElementById('p2-ctrl-block');
+      
+      const p1_b1 = document.getElementById('bat-p1-1');
+      const p1_b2 = document.getElementById('bat-p1-2');
+      const p1_b3 = document.getElementById('bat-p1-3');
+      const p2_b1 = document.getElementById('bat-p2-1');
+      const p2_b2 = document.getElementById('bat-p2-2');
+      const p2_b3 = document.getElementById('bat-p2-3');
+
+      // 1. 动态自适应 P2 UI 面板呈现方式
+      if (currentMode === 'battle_single') {
+        p2Block.style.display = 'none'; // 单人模式隐藏右侧 P2 控制按钮栏
+      } else {
+        p2Block.style.display = 'flex'; // 双人模式开启右侧控制栏
+      }
+
+      // 2. 空间分配席位 A
+      if (visibleTargets.length >= 1) {
+        currentSlotMapping.slotA = visibleTargets[0];
+        nameA.innerText = `🟢 [我方P1] ${CHARACTER_DATABASE[currentSlotMapping.slotA].name}`;
+        hudA.style.opacity = "1";
+      } else {
+        currentSlotMapping.slotA = null;
+        nameA.innerText = "🔴 席位A·待入场";
+        hudA.style.opacity = "0.4";
+      }
+
+      // 3. 空间分配席位 B
+      if (visibleTargets.length >= 2) {
+        currentSlotMapping.slotB = visibleTargets[1];
+        const bLabel = currentMode === 'battle_single' ? 'AI对手' : 'P2玩家';
+        nameB.innerText = `${CHARACTER_DATABASE[currentSlotMapping.slotB].name} [${bLabel}] 🟢`;
+        hudB.style.opacity = "1";
+      } else {
+        currentSlotMapping.slotB = null;
+        const bLabelEmpty = currentMode === 'battle_single' ? 'AI对手' : '席位B';
+        nameB.innerText = `待入场·${bLabelEmpty} 🔴`;
+        hudB.style.opacity = "0.4";
+      }
+
+      // 4. 双卡状态机就位检测与按钮赋能
+      if (currentSlotMapping.slotA !== null && currentSlotMapping.slotB !== null) {
+        if (battleHPs.slotA > 0 && battleHPs.slotB > 0) {
+          const charA = CHARACTER_DATABASE[currentSlotMapping.slotA];
+          const charB = CHARACTER_DATABASE[currentSlotMapping.slotB];
+          
+          if (currentMode === 'battle_single') {
+            panelTitle.innerText = "⚔️ 对决席构建成功！请下达攻击指令：";
+            p1_b1.innerText = charA.skills.rock;     p1_b1.disabled = false;
+            p1_b2.innerText = charA.skills.scissors; p1_b2.disabled = false;
+            p1_b3.innerText = charA.skills.paper;    p1_b3.disabled = false;
+          } else {
+            panelTitle.innerText = "⚔️ 双人同屏就绪！请双方点击锁定招式：";
+            
+            // P1 按钮状态绑定
+            p1_b1.innerText = charA.skills.rock;     p1_b1.disabled = (p1Choice !== null);
+            p1_b2.innerText = charA.skills.scissors; p1_b2.disabled = (p1Choice !== null);
+            p1_b3.innerText = charA.skills.paper;    p1_b3.disabled = (p1Choice !== null);
+
+            // P2 按钮状态绑定
+            p2_b1.innerText = charB.skills.rock;     p2_b1.disabled = (p2Choice !== null);
+            p2_b2.innerText = charB.skills.scissors; p2_b2.disabled = (p2Choice !== null);
+            p2_b3.innerText = charB.skills.paper;    p2_b3.disabled = (p2Choice !== null);
+          }
+        }
+      } else {
+        panelTitle.innerText = "⌛ 战局未就位：请确保两张卡片同时可见";
+        p1_b1.disabled = true; p1_b2.disabled = true; p1_b3.disabled = true;
+        p2_b1.disabled = true; p2_b2.disabled = true; p2_b3.disabled = true;
+      }
+      
+      renderHPBars();
+    }
+
+    function renderHPBars() {
+      document.getElementById('hp-slot-a').style.width = battleHPs.slotA + '%';
+      document.getElementById('hp-slot-b').style.width = battleHPs.slotB + '%';
+    }
+
+    // 统一输入决策管理器（处理单人与双人的异步输入流）
+    function selectBattleChoice(player, choice) {
+      if (!currentSlotMapping.slotA || !currentSlotMapping.slotB || battleHPs.slotA <= 0 || battleHPs.slotB <= 0) return;
+
+      if (currentMode === 'battle_single') {
+        // 【单人挑战路径】
+        p1Choice = choice;
+        // 瞬间摇出 AI 的随机选择
+        const options = ['rock', 'scissors', 'paper'];
+        p2Choice = options[Math.floor(Math.random() * options.length)];
+        
+        // 挂锁面板防止连点，直接进入对冲结算
+        disableAllBattleButtons();
+        executeCombatResolution();
+      } else {
+        // 【双人同屏博弈路径】
+        if (player === 'p1') {
+          p1Choice = choice;
+          logDebug(`[P1] 玩家已锁招！等待 P2 决策...`);
+          document.getElementById('bat-p1-1').disabled = true;
+          document.getElementById('bat-p1-2').disabled = true;
+          document.getElementById('bat-p1-3').disabled = true;
+        } else if (player === 'p2') {
+          p2Choice = choice;
+          logDebug(`[P2] 玩家已锁招！等待 P1 决策...`);
+          document.getElementById('bat-p2-1').disabled = true;
+          document.getElementById('bat-p2-2').disabled = true;
+          document.getElementById('bat-p2-3').disabled = true;
+        }
+
+        // 双端就绪，解除锁存，瞬间爆发对决
+        if (p1Choice !== null && p2Choice !== null) {
+          executeCombatResolution();
+        }
+      }
+    }
+
+    // 核心战斗结算时序
+    function executeCombatResolution() {
+      const charA = CHARACTER_DATABASE[currentSlotMapping.slotA];
+      const charB = CHARACTER_DATABASE[currentSlotMapping.slotB];
+
+      // 1. 同步唤醒并驱动两个相机的底层三维模型动作
+      executeModelAnimation(currentSlotMapping.slotA, p1Choice);
+      executeModelAnimation(currentSlotMapping.slotB, p2Choice);
+
+      const p2NameLabel = currentMode === 'battle_single' ? 'AI' : 'P2';
+      logDebug(`[P1]使用了【${charA.skills[p1Choice]}】 | [${p2NameLabel}]使用了【${charB.skills[p2Choice]}】`);
+
+      // 2. 延迟 1 秒等待动画展现并执行博弈断言
+      setTimeout(() => {
+        if (p1Choice === p2Choice) {
+          logDebug("【回合结果】招式平分秋色，未造成伤害！");
+        } else if (
+          (p1Choice === 'rock' && p2Choice === 'scissors') ||
+          (p1Choice === 'scissors' && p2Choice === 'paper') ||
+          (p1Choice === 'paper' && p2Choice === 'rock')
+        ) {
+          logDebug(`【回合结果】克制成功！对 [${charB.name}] 造成 25 点真实伤害！`);
+          battleHPs.slotB = Math.max(0, battleHPs.slotB - 25);
+        } else {
+          logDebug(`【回合结果】反制克制！[${charA.name}] 承受 25 点重创伤害！`);
+          battleHPs.slotA = Math.max(0, battleHPs.slotA - 25);
+        }
+
+        renderHPBars();
+
+// 3. 判死与状态机生命周期终结处理 
+        if (battleHPs.slotA <= 0) {
+          // 情况A：P1输了，赢家是P2（或是AI）
+          const winnerName = charB.name;
+          const winMsg = currentMode === 'battle_single' ? `AI对手 [${winnerName}] 获得了胜利！` : `P2 玩家 [${winnerName}] 获得最终胜利！`;
+          logDebug(`❌ 胜负已分：[${charA.name}] 空血败北！`);
+          
+          // 传入恭喜文本
+          lockBattleButtonsPermanently(`🏆 恭喜 [${winnerName}] 赢得了本场对决！`);
+        } else if (battleHPs.slotB <= 0) {
+          // 情况B：P2输了，赢家是P1
+          const winnerName = charA.name;
+          const winMsg = currentMode === 'battle_single' ? `恭喜你 [${winnerName}] 赢了！` : `P1 玩家 [${winnerName}] 获得最终胜利！`;
+          logDebug(`🏆 胜负已分：[${charB.name}] 被成功斩杀！`);
+          
+          // 传入恭喜文本
+          lockBattleButtonsPermanently(`🏆 恭喜 [${winnerName}] 赢得了本场对决！`);
+        } else {
+          // 未分胜负，清空当前轮次选择锁，自动开启下一轮对局
+          p1Choice = null;
+          p2Choice = null;
+          refreshBattleSystemHUD();
+        }
+      }, 1000);
+    }
+
+function disableAllBattleButtons() {
+      document.getElementById('bat-p1-1').disabled = true;
+      document.getElementById('bat-p1-2').disabled = true;
+      document.getElementById('bat-p1-3').disabled = true;
+      document.getElementById('bat-p2-1').disabled = true;
+      document.getElementById('bat-p2-2').disabled = true;
+      document.getElementById('bat-p2-3').disabled = true;
+    }
+
+    function lockBattleButtonsPermanently(congratulationsMsg) {
+      document.getElementById('battle-panel-title').innerText = "🏁 战斗已决出最终胜负";
+      disableAllBattleButtons();
+
+      // 设置 1 秒延迟弹窗，让玩家先看清最后一击的伤害结算、血条归零以及角色动画
+      setTimeout(() => {
+        // 弹出双向确认选择框
+        const startNewGame = confirm(`${congratulationsMsg}\n\n战局已终结，是否要回满血量并开始新的一局？`);
+        
+        if (startNewGame) {
+          logDebug("🔄 玩家选择再来一局！正在回满血量并重置战场...");
+          resetBattleSystem(); // 调用你原有的重置中枢，血量自动回满至 100
+        } else {
+          logDebug("🔙 玩家选择结束对局，正在安全退出战局...");
+          backToModeSelect();  // 自动退回到游戏模式选择菜单
+        }
+      }, 1000);
+    }
+    // ==========================================
+    // ====== AR + 手势识别融合模块 ======
+    // ==========================================
+
+    // 1. 移植特征工程规则（判断剪刀石头布）
+    function detectGesture(landmarks) {
+      const isIndexExtended = landmarks[8].y < landmarks[6].y;
+      const isMiddleExtended = landmarks[12].y < landmarks[10].y;
+      const isRingExtended = landmarks[16].y < landmarks[14].y;
+      const isPinkyExtended = landmarks[20].y < landmarks[18].y;
+
+      if (isIndexExtended && isMiddleExtended && !isRingExtended && !isPinkyExtended) return 'scissors';
+      if (isIndexExtended && isMiddleExtended && isRingExtended && isPinkyExtended) return 'paper';
+      if (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) return 'rock';
+      return 'unknown';
+    }
+
+    // 2. 防抖控制变量（防止手势经过时误触）
+    let stableGesture = null;
+    let gestureHoldFrames = 0;
+    const HOLD_THRESHOLD = 45; // 持续识别到相同手势45帧才算真正确认下达指令
+
+    // 用于计算预览模式下缩放和移动的上一帧缓存
+    let lastIndexX = null;
+    let lastIndexY = null;
+    let lastPinchDist = null;
+
+    // 3. 增强版 MediaPipe 回调处理 (支持预览模式模型操控与对战模式)
+    function onHandResults(results) {
+      const battleIndicator = document.getElementById('gesture-indicator');
+      const previewStatus = document.getElementById('preview-status');
+
+      // 1. 如果没有检测到手，立刻清空所有状态缓存并退出
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        lastPalmX = null;
+        lastPalmY = null;
+        lastPinchDist = null;
+        gestureHoldFrames = 0;
+        stableGesture = null;
+        if (battleIndicator && currentMode !== 'preview') battleIndicator.innerText = "🖐️ 请在屏幕前比划 剪刀/石头/布";
+        return;
+      }
+
+      const landmarks = results.multiHandLandmarks[0];
+      const currentGesture = detectGesture(landmarks);
+
+      // ==========================================================
+      // 🌟 分支 A：严格模态分离的预览操控系统
+      // ==========================================================
+      if (currentMode === 'preview') {
+        if (visibleTargets.length > 0) {
+          const activeIdx = visibleTargets[0];
+          const modelEl = document.querySelector(`#model-${activeIdx}`);
+          
+          if (modelEl) {
+            
+            // 模式 1：【✊ 握拳移动模式】
+            if (currentGesture === 'rock') {
+              if (previewStatus) previewStatus.innerText = "✊ 抓取模式：正在移动位置";
+              
+              // 使用 9号点(中指指根/手掌中心)作为追踪锚点，握拳时这个点最稳定
+              const palmCenter = landmarks[9];
+              
+              if (lastPalmX !== null && lastPalmY !== null) {
+                const deltaX = (palmCenter.x - lastPalmX) * 4; 
+                const deltaY = (palmCenter.y - lastPalmY) * -4;
+
+                let currentPos = modelEl.getAttribute('position');
+                let newX = currentPos.x + deltaX;
+                let newY = currentPos.y + deltaY;
+
+                // 限制活动范围
+                newX = Math.max(-3, Math.min(3, newX));
+                newY = Math.max(-3, Math.min(3, newY));
+
+                modelEl.setAttribute('position', { x: newX, y: newY, z: currentPos.z });
+              }
+              // 更新移动缓存，并清空缩放缓存（阻断干涉）
+              lastPalmX = palmCenter.x;
+              lastPalmY = palmCenter.y;
+              lastPinchDist = null; 
+            }
+            
+            // 模式 2：【🖐️ 张开缩放模式】
+            else if (currentGesture === 'paper') {
+              if (previewStatus) previewStatus.innerText = "🖐️ 缩放模式：撑开/收缩手掌调整大小";
+              
+              // 使用大拇指[4]与食指[8]的距离
+              const thumbTip = landmarks[4];
+              const indexTip = landmarks[8];
+              const currentPinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+              
+              if (lastPinchDist !== null) {
+                const deltaDist = currentPinchDist - lastPinchDist;
+                
+                if (Math.abs(deltaDist) > 0.002) {
+                  let currentScale = modelEl.getAttribute('scale'); 
+                  let newScale = currentScale.x + (deltaDist * 2.5); // 放缓灵敏度，更平滑
+                  
+                  // 限制大小边界
+                  newScale = Math.max(0.5, Math.min(2.5, newScale)); 
+                  modelEl.setAttribute('scale', `${newScale} ${newScale} ${newScale}`);
+                }
+              }
+              // 更新缩放缓存，并清空移动缓存（阻断干涉）
+              lastPinchDist = currentPinchDist;
+              lastPalmX = null;
+              lastPalmY = null;
+            }
+            
+            // 模式 3：【✌️ 剪刀 / 模糊待机状态】
+            else {
+              if (previewStatus) previewStatus.innerText = "👀 待机中 (✊握拳移动，🖐️张开缩放)";
+              // 清空所有缓存，重新锚定起点
+              lastPalmX = null;
+              lastPalmY = null;
+              lastPinchDist = null;
+            }
+          }
+        }
+        return; // 预览模式逻辑结束，直接返回
+      }
+
+      // ==========================================================
+      // ⚔️ 分支 B：对战模式逻辑
+      // ==========================================================
+      if (currentMode === 'battle_single' || currentMode === 'battle_double') {
+        if (p1Choice !== null) {
+          if(battleIndicator) battleIndicator.innerText = "⏸️ 招式已锁定，等待回合结算";
+          return;
+        }
+
+        if (currentGesture !== 'unknown') {
+          if (currentGesture === stableGesture) {
+            gestureHoldFrames++;
+            let progress = Math.min(100, Math.floor((gestureHoldFrames / HOLD_THRESHOLD) * 100));
+            if(battleIndicator) battleIndicator.innerText = `🔍 锁定 [${currentGesture}] 中... ${progress}%`;
+            
+            if (gestureHoldFrames >= HOLD_THRESHOLD) {
+              logDebug(`🎯 战斗指令下达：${currentGesture}`);
+              if(battleIndicator) battleIndicator.innerText = `✨ 已确认指令: ${currentGesture}`;
+              selectBattleChoice('p1', currentGesture); 
+              stableGesture = null;
+              gestureHoldFrames = 0;
+            }
+          } else {
+            stableGesture = currentGesture;
+            gestureHoldFrames = 1;
+          }
+        } else {
+          if(battleIndicator) battleIndicator.innerText = "🤔 手势模糊，请伸平或握紧";
+          gestureHoldFrames = 0;
+        }
+      }
+    }
+
+    // 4. 初始化 Hands 模型
+    const hands = new Hands({locateFile: (file) => {
+      return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }});
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onHandResults);
+
+    // 5. 拦截 MindAR 的底层摄像头流并喂给 MediaPipe
+    document.querySelector('a-scene').addEventListener('arReady', () => {
+      logDebug("AR 引擎已启动，正在桥接摄像头流至手势模型...");
+      
+      // MindAR 启动后，会在 DOM 里生成一个底层的 video 标签
+      const arVideo = document.querySelector('video'); 
+      
+      if (arVideo) {
+        let lastVideoTime = 0;
+        
+        // 使用 requestAnimationFrame 不断把 AR 的画面抽帧发给 Hands
+        async function feedMediaPipe() {
+          if (!arVideo.paused && !arVideo.ended) {
+            // 确保只有在画面更新时才推理，节省算力
+            if (arVideo.currentTime !== lastVideoTime) {
+              lastVideoTime = arVideo.currentTime;
+              await hands.send({image: arVideo});
+            }
+          }
+          requestAnimationFrame(feedMediaPipe);
+        }
+        feedMediaPipe();
+      } else {
+        logDebug("[警告] 未能捕获到 AR 底层视频流");
+      }
+    });
+  </script>
+</body>
+</html>
